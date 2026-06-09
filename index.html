@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simple Integration Calculator</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/11.8.0/math.js"></script>
+    <style>
+        :root {
+            --primary-color: #2563eb;
+            --background-color: #f8fafc;
+            --card-background: #ffffff;
+            --text-color: #1e293b;
+            --border-color: #cbd5e1;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--background-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .container {
+            display: flex;
+            flex-direction: row;
+            gap: 20px;
+            max-width: 1200px;
+            width: 100%;
+            background: var(--card-background);
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+
+        .control-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            min-width: 300px;
+        }
+
+        .graph-panel {
+            flex: 2;
+            position: relative;
+            min-height: 400px;
+        }
+
+        h2 {
+            margin-top: 0;
+            color: var(--primary-color);
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        label {
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        input {
+            padding: 10px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input:focus {
+            border-color: var(--primary-color);
+        }
+
+        .bounds-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        .bounds-group .input-group {
+            flex: 1;
+        }
+
+        .result-box {
+            margin-top: auto;
+            padding: 15px;
+            background-color: #eff6ff;
+            border-left: 4px solid var(--primary-color);
+            border-radius: 0 6px 6px 0;
+        }
+
+        .result-value {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: var(--primary-color);
+            margin-top: 5px;
+        }
+
+        .error {
+            color: #dc2626;
+            font-size: 0.85rem;
+            margin-top: 5px;
+            display: none;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                flex-direction: column;
+            }
+            .graph-panel {
+                min-height: 300px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="control-panel">
+        <h2>Integration Calculator</h2>
+        
+        <div class="input-group">
+            <label for="function-input">Function f(x)</label>
+            <input type="text" id="function-input" value="x^2 - 2x + 1" placeholder="e.g., x^2, sin(x), exp(x)">
+            <div id="error-msg" class="error">Invalid mathematical expression.</div>
+        </div>
+
+        <div class="bounds-group">
+            <div class="input-group">
+                <label for="lower-bound">Lower Bound (a)</label>
+                <input type="number" id="lower-bound" value="0" step="any">
+            </div>
+            <div class="input-group">
+                <label for="upper-bound">Upper Bound (b)</label>
+                <input type="number" id="upper-bound" value="3" step="any">
+            </div>
+        </div>
+
+        <div class="result-box">
+            <div>Definite Integral Result:</div>
+            <div id="result-display" class="result-value">0.00</div>
+        </div>
+    </div>
+
+    <div class="graph-panel">
+        <canvas id="graphCanvas"></canvas>
+    </div>
+</div>
+
+<script>
+    // DOM Elements
+    const functionInput = document.getElementById('function-input');
+    const lowerInput = document.getElementById('lower-bound');
+    const upperInput = document.getElementById('upper-bound');
+    const resultDisplay = document.getElementById('result-display');
+    const errorMsg = document.getElementById('error-msg');
+    const ctx = document.getElementById('graphCanvas').getContext('2d');
+
+    let chart;
+
+    // Numerical Integration using Simpson's Rule
+    function integrate(f, a, b, n = 1000) {
+        if (n % 2 !== 0) n++; // Simpson's rule requires an even number of intervals
+        const h = (b - a) / n;
+        let sum = f(a) + f(b);
+
+        for (let i = 1; i < n; i++) {
+            const x = a + i * h;
+            sum += i % 2 === 0 ? 2 * f(x) : 4 * f(x);
+        }
+        return (h / 3) * sum;
+    }
+
+    // Safely parse the math expression from string to JS function
+    function getMathFunction() {
+        const expressionStr = functionInput.value;
+        try {
+            const compiled = math.compile(expressionStr);
+            // Returns a standard JS function expecting x
+            return (x) => compiled.evaluate({ x: x });
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Main update logic: recalculates math and updates the chart visualization
+    function updateCalculator() {
+        const f = getMathFunction();
+        if (!f) {
+            errorMsg.style.display = 'block';
+            return;
+        }
+        errorMsg.style.display = 'none';
+
+        const a = parseFloat(lowerInput.value) || 0;
+        const b = parseFloat(upperInput.value) || 0;
+
+        // 1. Calculate the Integral Value
+        let result = 0;
+        try {
+            result = integrate(f, a, b);
+            // Handle edge case errors like dividing by zero
+            if (isNaN(result) || !isFinite(result)) result = 0;
+        } catch(e) {
+            result = 0;
+        }
+        resultDisplay.textContent = result.toFixed(4);
+
+        // 2. Generate Graph Data
+        // Create a padding dynamically so users can see slightly beyond the bounds [a, b]
+        const margin = Math.max(Math.abs(b - a) * 0.3, 1);
+        const minX = Math.min(a, b) - margin;
+        const maxX = Math.max(a, b) + margin;
+        
+        const mainLineData = [];
+        const integralFillData = [];
+        const steps = 200;
+        const stepSize = (maxX - minX) / steps;
+
+        for (let i = 0; i <= steps; i++) {
+            const x = minX + i * stepSize;
+            let y = 0;
+            try { y = f(x); } catch(e) { y = 0; }
+
+            if (typeof y === 'number' && isFinite(y)) {
+                mainLineData.push({ x: x, y: y });
+
+                // If x falls within the integration bounds [a, b], map it to the filled area dataset
+                if (x >= Math.min(a, b) && x <= Math.max(a, b)) {
+                    integralFillData.push({ x: x, y: y });
+                }
+            }
+        }
+
+        // 3. Update or Draw the Chart.js Graph
+        if (chart) {
+            chart.data.datasets[0].data = mainLineData;
+            chart.data.datasets[1].data = integralFillData;
+            chart.options.scales.x.min = minX;
+            chart.options.scales.x.max = maxX;
+            chart.update('none'); // Update without full layout recalculations for speed
+        } else {
+            chart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    datasets: [
+                        {
+                            label: 'f(x)',
+                            data: mainLineData,
+                            borderColor: '#2563eb',
+                            borderWidth: 2,
+                            pointRadius: 0,
+                            fill: false
+                        },
+                        {
+                            label: 'Area under curve',
+                            data: integralFillData,
+                            backgroundColor: 'rgba(37, 99, 235, 0.2)',
+                            fill: 'origin', // Fills down to the x-axis (y=0)
+                            pointRadius: 0,
+                            borderWidth: 0
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'linear',
+                            position: 'bottom',
+                            title: { display: true, text: 'x' }
+                        },
+                        y: {
+                            type: 'linear',
+                            title: { display: true, text: 'y' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false }
+                    }
+                }
+            });
+        }
+    }
+
+    // Set up real-time event listeners
+    functionInput.addEventListener('input', updateCalculator);
+    lowerInput.addEventListener('input', updateCalculator);
+    upperInput.addEventListener('input', updateCalculator);
+
+    // Initial render on load
+    updateCalculator();
+</script>
+
+</body>
+</html>
